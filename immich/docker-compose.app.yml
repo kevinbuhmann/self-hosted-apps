@@ -1,0 +1,148 @@
+services:
+  immich-valkey:
+    image: valkey/valkey:9
+    restart: unless-stopped
+    networks:
+      - immich-internal
+    volumes:
+      - /srv/apps/immich/valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+      start_interval: 1s
+
+  immich-postgres:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    restart: unless-stopped
+    shm_size: 128mb
+    networks:
+      - immich-internal
+    volumes:
+      - /srv/apps/immich/postgres_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    healthcheck:
+      disable: false
+
+  immich:
+    image: ghcr.io/immich-app/immich-server:v3
+    restart: unless-stopped
+    depends_on:
+      immich-valkey:
+        condition: service_healthy
+      immich-postgres:
+        condition: service_healthy
+    networks:
+      - reverse-proxy
+      - immich-internal
+    volumes:
+      - /srv/apps/immich/immich_data:/data
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      REDIS_HOSTNAME: immich-valkey
+      DB_HOSTNAME: immich-postgres
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_DATABASE_NAME: ${POSTGRES_DB}
+    healthcheck:
+      disable: false
+
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:v3
+    restart: unless-stopped
+    depends_on:
+      immich-machine-learning-init:
+        condition: service_completed_successfully
+    networks:
+      - immich-internal
+    volumes:
+      - immich-machine-learning-cache:/cache
+    environment:
+      MACHINE_LEARNING_MODEL_REVISION: v2
+    healthcheck:
+      disable: false
+
+  # download models in separate init container to isolate Internet access
+  immich-machine-learning-init:
+    image: ghcr.io/immich-app/immich-machine-learning:v3
+    restart: on-failure
+    networks:
+      - internet
+    volumes:
+      - immich-machine-learning-cache:/cache
+    entrypoint: ["python3", "-c"]
+    command:
+      - |
+        from huggingface_hub import snapshot_download
+
+        # smart search model
+        snapshot_download(
+          repo_id="immich-app/ViT-B-32__openai",
+          revision="v2",
+          local_dir="/cache/clip/ViT-B-32__openai/v2"
+        )
+
+        # facial recognition model
+        snapshot_download(
+          repo_id="immich-app/buffalo_l",
+          revision="v2",
+          local_dir="/cache/facial-recognition/buffalo_l/v2"
+        )
+
+        # OCR model
+        snapshot_download(
+          repo_id="immich-app/EN__PP-OCRv5_mobile",
+          revision="v2",
+          local_dir="/cache/ocr/EN__PP-OCRv5_mobile/v2"
+        )
+
+  ################################################################################
+  ################################# Backup Hooks #################################
+  ################################################################################
+
+  immich-pre-backup:
+    image: postgres:19
+    profiles: ["pre-backup"]
+    depends_on:
+      immich-postgres:
+        condition: service_healthy
+    networks:
+      - immich-internal
+    volumes:
+      - /srv/apps/immich/postgres_backup:/target
+    environment:
+      PGHOST: immich-postgres
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    command: pg_dump --format=tar --file=/target/immich_db.tar
+
+  immich-post-restore:
+    image: postgres:19
+    profiles: ["post-restore"]
+    depends_on:
+      immich-postgres:
+        condition: service_healthy
+    networks:
+      - immich-internal
+    volumes:
+      - /srv/apps/immich/postgres_backup:/target
+    environment:
+      PGHOST: immich-postgres
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    command: pg_restore --clean --if-exists --exit-on-error --dbname=${POSTGRES_DB} --format=tar /target/immich_db.tar
+
+networks:
+  immich-internal:
+    internal: true
+
+volumes:
+  immich-machine-learning-cache:

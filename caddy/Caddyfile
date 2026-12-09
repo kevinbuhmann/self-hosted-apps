@@ -4,6 +4,10 @@
   }
 }
 
+immich.{$BASE_DOMAIN} {
+  reverse_proxy immich:2283
+}
+
 paperless.{$BASE_DOMAIN} {
   reverse_proxy paperless:8000
 }

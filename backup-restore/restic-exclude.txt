@@ -3,7 +3,15 @@
 /srv/apps/caddy/data
 
 # use database backup (via pg_dump in pre-backup hook) instead of live database files
+/srv/apps/immich/postgres_data
 /srv/apps/paperless-ngx/postgres_data
 
 # exclude uneccessary logs
 /srv/apps/paperless-ngx/paperless_data/log
+
+# temporary files
+/srv/apps/immich/immich_data/upload
+
+# files that can be regenerated
+/srv/apps/immich/immich_data/thumbs
+/srv/apps/immich/immich_data/encoded-video
